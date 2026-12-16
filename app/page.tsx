@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { descriptionLimit } from '../lib/prompt'
+import { drawingMoods, isDrawingMood, type DrawingMood } from '../lib/drawing-mood'
 import { referenceFileError, referenceSizeLimit, referenceTypes } from '../lib/reference'
 import { sampleDescription } from '../lib/live-example'
 import { liveQueueKey, liveQueueLimit, queueActions, readLiveQueue } from '../lib/live-queue'
@@ -9,6 +10,7 @@ import { drawingDurations, eraseDurationMs, liveDrawingKey, parseInk, parseStrok
 
 export default function ControlRoom() {
   const [description, setDescription] = useState('')
+  const [mood, setMood] = useState<DrawingMood>('default')
   const [viewerName, setViewerName] = useState('')
   const [seconds, setSeconds] = useState<number>(drawingDurations[0])
   const [busy, setBusy] = useState(false)
@@ -22,6 +24,7 @@ export default function ControlRoom() {
   const [queue, setQueue] = useState<string[]>([])
   const [queueUsername, setQueueUsername] = useState('')
   const [queueAction, setQueueAction] = useState<keyof typeof queueActions>('avatar')
+  const queueNeedsComment = queueAction === 'comment' || queueAction === 'combined'
   const [queueComment, setQueueComment] = useState('')
   const [queueMessage, setQueueMessage] = useState('')
   const [reference, setReference] = useState<{ file: File; preview: string }>()
@@ -98,11 +101,11 @@ export default function ControlRoom() {
       return
     }
     const comment = queueComment.trim().replace(/\s+/g, ' ')
-    if (queueAction !== 'avatar' && !comment) {
+    if (queueNeedsComment && !comment) {
       setQueueMessage('Hãy nhập bình luận cần vẽ.')
       return
     }
-    let action = queueActions.avatar
+    let action = queueActions[queueAction]
     if (queueAction === 'comment') action = comment
     if (queueAction === 'combined') {
       action = 'Sử dụng avatar, vẽ ' + (comment.replace(/^vẽ\s+/iu, '') || comment)
@@ -165,11 +168,12 @@ export default function ControlRoom() {
       if (body && reference) {
         body.append('description', description.trim())
         body.append('reference', reference.file)
+        body.append('mood', mood)
       }
       const response = await fetch('/api/draw', {
         method: 'POST',
         headers: body ? undefined : { 'Content-Type': 'application/json' },
-        body: body ?? JSON.stringify(sample ? { sample: true } : { description: description.trim() }),
+        body: body ?? JSON.stringify(sample ? { sample: true } : { description: description.trim(), mood }),
       })
       const data = await response.json()
       if (!response.ok) {
@@ -309,6 +313,14 @@ export default function ControlRoom() {
                 </div>
               )}
             </div>
+            <label className="drawing-mood" htmlFor="drawing-mood">Phong cách vẽ
+              <select id="drawing-mood" value={mood} disabled={busy}
+                onChange={event => { if (isDrawingMood(event.target.value)) setMood(event.target.value) }}>
+                {Object.entries(drawingMoods).map(([value, { label }]) => (
+                  <option key={value} value={value}>{label}</option>
+                ))}
+              </select>
+            </label>
             <div className="form-footer">
               <label htmlFor="seconds">Thời lượng vẽ
                 <select id="seconds" value={seconds} onChange={event => setSeconds(Number(event.target.value))} disabled={busy}>
@@ -337,7 +349,7 @@ export default function ControlRoom() {
               onChange={event => setQueueAction(event.target.value as keyof typeof queueActions)}>
               {Object.entries(queueActions).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
             </select>
-            {queueAction !== 'avatar' && (
+            {queueNeedsComment && (
               <>
                 <label htmlFor="queue-comment">Bình luận cần vẽ</label>
                 <textarea id="queue-comment" value={queueComment} required maxLength={descriptionLimit} rows={2}

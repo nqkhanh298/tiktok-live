@@ -2,7 +2,8 @@ export const liveQueueKey = 've-vui-live-queue-v1'
 export const liveQueueLimit = 3000
 export const queueActions = {
   avatar: 'Vẽ avatar',
-  comment: 'Vẽ theo bình luận',
+  chibi: 'Vẽ avatar phong cách Chibi',
+  comment: 'Vẽ tùy ý theo bình luận',
   combined: 'Vẽ theo bình luận + lồng avatar',
 }
 

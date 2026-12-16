@@ -217,11 +217,17 @@ export async function traceImage(bytes: Uint8Array): Promise<{ strokes: Stroke[]
     if (fill || luminance >= 155) coloredPixels++
   }
 
-  const ink = Uint8Array.from(pixels, (value, index) => {
+  const dark = Uint8Array.from(pixels, (value, index) => {
     const x = index % size
     const y = Math.floor(index / size)
     return value < 155 && x > 1 && x < size - 2 && y > 1 && y < size - 2 ? 1 : 0
   })
+  // Wide dark areas are paint, even when their color is close to graphite.
+  // Find their interiors, then recover the dark area around them before tracing.
+  const fillRadius = 5
+  const darkDepth = measureInk(dark)
+  const distanceToFill = measureInk(Uint8Array.from(darkDepth, depth => depth >= fillRadius ? 0 : 1))
+  const ink = Uint8Array.from(dark, (value, index) => value && distanceToFill[index] >= fillRadius ? 1 : 0)
   const inkCount = ink.reduce((sum, value) => sum + value, 0)
   if (inkCount < 100 || inkCount > ink.length * 0.55) throw new Error('Image has insufficient line contrast')
 

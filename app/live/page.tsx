@@ -2,7 +2,7 @@
 
 import Image from 'next/image'
 import { useEffect, useRef, useState } from 'react'
-import { liveQueueKey, readLiveQueue } from '../../lib/live-queue'
+import { liveQueueKey, queueActions, readLiveQueue } from '../../lib/live-queue'
 import { eraseDurationMs, liveDrawingKey, readLiveDrawing, type LiveDrawing } from '../../lib/strokes'
 
 const giftRules = [
@@ -16,11 +16,15 @@ const giftRules = [
     ],
     action: 'Chọn ngẫu nhiên để vẽ avatar',
   },
-  { gifts: [{ icon: 'perfume', name: 'Nước hoa' }], action: 'Ưu tiên vẽ avatar' },
-  { gifts: [{ icon: 'doughnut', name: 'Donut' }], action: 'Vẽ theo bình luận' },
+  { gifts: [{ icon: 'perfume', name: 'Nước hoa' }], action: queueActions.avatar },
+  { gifts: [{ icon: 'doughnut', name: 'Donut' }], action: queueActions.chibi },
   {
-    gifts: [{ icon: 'paper-crane', name: 'Hạc giấy' }],
-    action: 'Vẽ theo bình luận + lồng avatar',
+    gifts: [{ icon: 'cap', name: 'Mũ lưỡi trai' }, { icon: 'paper-crane', name: 'Hạc giấy' }],
+    action: queueActions.comment,
+  },
+  {
+    gifts: [{ icon: 'hand-heart', name: 'Thả tim' }, { icon: 'flowers', name: 'Bó hoa' }],
+    action: queueActions.combined,
   },
 ]
 
