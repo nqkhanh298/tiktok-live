@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { descriptionLimit } from '../lib/prompt'
 import { referenceFileError, referenceSizeLimit, referenceTypes } from '../lib/reference'
 import { sampleDescription } from '../lib/live-example'
+import { liveQueueKey, liveQueueLimit, queueActions, readLiveQueue } from '../lib/live-queue'
 import { drawingDurations, eraseDurationMs, liveDrawingKey, parseInk, parseStrokes, parseViewerName, readLiveDrawing, viewerNameLimit, type Stroke } from '../lib/strokes'
 
 export default function ControlRoom() {
@@ -18,6 +19,11 @@ export default function ControlRoom() {
   const [exporting, setExporting] = useState(false)
   const [shareUrl, setShareUrl] = useState('')
   const [exportMessage, setExportMessage] = useState('')
+  const [queue, setQueue] = useState<string[]>([])
+  const [queueUsername, setQueueUsername] = useState('')
+  const [queueAction, setQueueAction] = useState<keyof typeof queueActions>('avatar')
+  const [queueComment, setQueueComment] = useState('')
+  const [queueMessage, setQueueMessage] = useState('')
   const [reference, setReference] = useState<{ file: File; preview: string }>()
   const referenceInput = useRef<HTMLInputElement>(null)
   const shareInput = useRef<HTMLInputElement>(null)
@@ -26,6 +32,22 @@ export default function ControlRoom() {
 
   const preview = reference?.preview
   useEffect(() => () => { if (preview) URL.revokeObjectURL(preview) }, [preview])
+
+  useEffect(() => {
+    const sync = () => {
+      try {
+        setQueue(readLiveQueue(localStorage.getItem(liveQueueKey)))
+      } catch {
+        setQueueMessage('Không đọc được danh sách chờ đã lưu.')
+      }
+    }
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === liveQueueKey || event.key === null) sync()
+    }
+    sync()
+    window.addEventListener('storage', onStorage)
+    return () => window.removeEventListener('storage', onStorage)
+  }, [])
 
   useEffect(() => {
     const syncDrawing = () => {
@@ -47,6 +69,49 @@ export default function ControlRoom() {
     window.addEventListener('storage', onStorage)
     return () => window.removeEventListener('storage', onStorage)
   }, [])
+
+  function updateQueue(change: (current: string[]) => string[]) {
+    try {
+      const current = readLiveQueue(localStorage.getItem(liveQueueKey))
+      const updated = change(current)
+      const next = updated.join('\n')
+      if (next.length > liveQueueLimit) {
+        setQueueMessage('Danh sách đã đầy. Hãy xóa các yêu cầu đã hoàn thành.')
+        return false
+      }
+      if (next) localStorage.setItem(liveQueueKey, next)
+      else localStorage.removeItem(liveQueueKey)
+      setQueue(updated)
+      setQueueMessage(next ? 'Đã cập nhật danh sách trên màn hình live.' : 'Đã xóa danh sách trên màn hình live.')
+      return true
+    } catch {
+      setQueueMessage('Không lưu được danh sách. Kiểm tra quyền lưu dữ liệu của trình duyệt.')
+      return false
+    }
+  }
+
+  function addQueueEntry(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const username = queueUsername.trim().replace(/^@+/, '').trim()
+    if (!username || /[\s@:]/.test(username)) {
+      setQueueMessage('Nhập username liền nhau, ví dụ imhannee.')
+      return
+    }
+    const comment = queueComment.trim().replace(/\s+/g, ' ')
+    if (queueAction !== 'avatar' && !comment) {
+      setQueueMessage('Hãy nhập bình luận cần vẽ.')
+      return
+    }
+    let action = queueActions.avatar
+    if (queueAction === 'comment') action = comment
+    if (queueAction === 'combined') {
+      action = 'Sử dụng avatar, vẽ ' + (comment.replace(/^vẽ\s+/iu, '') || comment)
+    }
+    if (updateQueue(current => [...current, `@${username}: ${action}`])) {
+      setQueueUsername('')
+      setQueueComment('')
+    }
+  }
 
   function selectReference(file?: File) {
     if (!file) return
@@ -261,6 +326,38 @@ export default function ControlRoom() {
           {idea && <p className="sketch-idea"><strong>Ý tưởng vẽ</strong> {idea}</p>}
         </section>
         <aside className="rehearsal">
+          <form className="queue-editor" onSubmit={addQueueEntry}>
+            <h2>Danh sách chờ</h2>
+            <label htmlFor="queue-username">Username</label>
+            <input id="queue-username" value={queueUsername} required maxLength={viewerNameLimit}
+              autoCapitalize="none" spellCheck={false} placeholder="imhannee"
+              onChange={event => setQueueUsername(event.target.value)} />
+            <label htmlFor="queue-action">Kiểu vẽ</label>
+            <select id="queue-action" value={queueAction}
+              onChange={event => setQueueAction(event.target.value as keyof typeof queueActions)}>
+              {Object.entries(queueActions).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+            </select>
+            {queueAction !== 'avatar' && (
+              <>
+                <label htmlFor="queue-comment">Bình luận cần vẽ</label>
+                <textarea id="queue-comment" value={queueComment} required maxLength={descriptionLimit} rows={2}
+                  onChange={event => setQueueComment(event.target.value)} />
+              </>
+            )}
+            <button type="submit">Thêm vào danh sách live</button>
+            {queueMessage && <p role="status">{queueMessage}</p>}
+            {queue.length > 0 && (
+              <ul className="queue-entries">
+                {queue.map((line, index) => (
+                  <li key={index}>
+                    <span>{line}</span>
+                    <button type="button" aria-label={`Xóa ${line}`}
+                      onClick={() => updateQueue(current => current.filter((entry, i) => i !== index || entry !== line))}>Xóa</button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </form>
           <h2>Chạy thử hai màn hình</h2>
           <ol>
             <li>Mở màn hình live và kéo cửa sổ đó sang màn hình dùng để phát.</li>

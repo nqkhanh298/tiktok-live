@@ -2,6 +2,7 @@
 
 import Image from 'next/image'
 import { useEffect, useRef, useState } from 'react'
+import { liveQueueKey, readLiveQueue } from '../../lib/live-queue'
 import { eraseDurationMs, liveDrawingKey, readLiveDrawing, type LiveDrawing } from '../../lib/strokes'
 
 const giftRules = [
@@ -276,6 +277,7 @@ function AnimatedDrawing({ drawing }: { drawing: LiveDrawing }) {
 
 export default function LiveScreen() {
   const [drawing, setDrawing] = useState<LiveDrawing | null>(null)
+  const [queue, setQueue] = useState<string[]>([])
 
   useEffect(() => {
     const sync = () => {
@@ -287,11 +289,20 @@ export default function LiveScreen() {
         setDrawing(null)
       }
     }
+    const syncQueue = () => {
+      try {
+        setQueue(readLiveQueue(localStorage.getItem(liveQueueKey)))
+      } catch {
+        setQueue([])
+      }
+    }
     const onStorage = (event: StorageEvent) => {
       if (event.key === liveDrawingKey || event.key === null) sync()
+      if (event.key === liveQueueKey || event.key === null) syncQueue()
     }
     window.addEventListener('storage', onStorage)
     sync()
+    syncQueue()
     return () => window.removeEventListener('storage', onStorage)
   }, [])
 
@@ -308,7 +319,18 @@ export default function LiveScreen() {
             </li>
           ))}
         </ul>
-        {drawing && <AnimatedDrawing key={drawing.id} drawing={drawing} />}
+        <div className="live-art">
+          {drawing && <AnimatedDrawing key={drawing.id} drawing={drawing} />}
+        </div>
+        {queue.length > 0 && (
+          <section className="live-queue" aria-labelledby="live-queue-title">
+            <h2 id="live-queue-title">Danh sách chờ</h2>
+            <ul>
+              {queue.slice(0, 5).map((line, index) => <li key={index}>{line}</li>)}
+            </ul>
+            {queue.length > 5 && <p>+ {queue.length - 5} yêu cầu khác</p>}
+          </section>
+        )}
       </div>
     </main>
   )

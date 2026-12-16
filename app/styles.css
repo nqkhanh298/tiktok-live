@@ -27,6 +27,22 @@ button:disabled { cursor: default; opacity: .65; }
 :focus-visible { outline: 3px solid #9f4b22; outline-offset: 3px; }
 .rehearsal { background: #e9ede0; border: 1px solid #cdd6c1; border-radius: 16px; padding: clamp(18px, 3vw, 28px); }
 .rehearsal h2 { margin: 0; font-family: Georgia, serif; font-size: 1.4rem; }
+.queue-editor { margin: 0 0 18px; padding-bottom: 16px; border-bottom: 1px solid #c3cdb7; }
+.queue-editor p { margin: 8px 0; font-size: .875rem; line-height: 1.4; }
+.queue-editor button { margin-top: 8px; }
+.queue-editor label { margin-top: 10px; }
+.queue-editor input, .queue-editor select { width: 100%; margin-top: 5px; }
+.queue-editor input { padding: 9px 13px; font: inherit; color: inherit; background: #fffef8; border: 1px solid #aab2a2; border-radius: 10px; }
+.queue-entries {
+  list-style: none;
+  margin: 12px 0 0;
+  max-height: min(15rem, 40dvh);
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  padding: 4px 8px 4px 4px;
+}
+.queue-entries li { display: flex; justify-content: space-between; align-items: center; gap: 8px; overflow-wrap: anywhere; }
+.queue-entries button { flex: none; margin: 0; }
 .rehearsal ol { padding-left: 1.3em; line-height: 1.55; }
 .rehearsal li + li { margin-top: 8px; }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -111,13 +127,29 @@ button:disabled { cursor: default; opacity: .65; }
   height: 1.25em;
   vertical-align: -.28em;
 }
-.drawing {
+.live-art {
   position: absolute;
   top: 22%;
   left: 13%;
   width: 73%;
-  height: auto;
   aspect-ratio: 1;
+  background: #fffdf57a;
+  outline: 1px solid #8c785f88;
+  outline-offset: 3px;
+  box-shadow: 0 2px 8px #4d39231c;
 }
+.drawing { display: block; width: 100%; height: 100%; }
 .drawing-signature { font-family: "Patrick Hand", cursive; fill: #374967; }
+.live-queue {
+  position: absolute;
+  top: calc(22% + 73cqw + .55 * var(--rule-gap));
+  left: 13%;
+  right: 9%;
+  color: #374967;
+  font: 400 clamp(.65rem, 4.25cqw, 3rem)/var(--rule-gap) "Patrick Hand", cursive;
+}
+.live-queue h2 { margin: 0; font: inherit; text-decoration: underline; }
+.live-queue ul { padding: 0; margin: 0; list-style: none; }
+.live-queue p { margin: 0; }
+.live-queue li { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 @media (max-width: 720px) { .operator-grid { grid-template-columns: minmax(0, 1fr); } }
