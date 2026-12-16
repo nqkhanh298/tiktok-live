@@ -93,22 +93,22 @@ button:disabled { cursor: default; opacity: .65; }
 }
 .live-gift-rules {
   position: absolute;
-  top: calc(var(--rule-gap) * 3 - 1.14em);
+  top: calc(var(--rule-gap) * 2 - 1.14em);
   left: 13%;
   z-index: 1;
   margin: 0;
   padding: 0;
   list-style: none;
   color: #374967;
-  font: 400 clamp(.65rem, 4.5cqw, 3rem)/1 "Patrick Hand", cursive;
+  font: 400 clamp(.6rem, 4.2cqw, 3rem)/1 "Patrick Hand", cursive;
   white-space: nowrap;
 }
 .live-gift-rules li {
   height: var(--rule-gap);
 }
 .live-gift-rules img {
-  width: 1.35em;
-  height: 1.35em;
+  width: 1.25em;
+  height: 1.25em;
   vertical-align: -.28em;
 }
 .drawing {

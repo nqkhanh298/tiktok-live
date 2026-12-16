@@ -4,6 +4,25 @@ import Image from 'next/image'
 import { useEffect, useRef, useState } from 'react'
 import { eraseDurationMs, liveDrawingKey, readLiveDrawing, type LiveDrawing } from '../../lib/strokes'
 
+const giftRules = [
+  {
+    gifts: [
+      { icon: 'rose', name: 'Hoa hồng' },
+      { icon: 'heart', name: 'Trái tim' },
+      { icon: 'tiktok', name: 'TikTok' },
+      { icon: 'ice-cream', name: 'Kem ốc quế' },
+      { icon: 'gg', name: 'GG' },
+    ],
+    action: 'Chọn ngẫu nhiên để vẽ avatar',
+  },
+  { gifts: [{ icon: 'perfume', name: 'Nước hoa' }], action: 'Ưu tiên vẽ avatar' },
+  { gifts: [{ icon: 'doughnut', name: 'Donut' }], action: 'Vẽ theo bình luận' },
+  {
+    gifts: [{ icon: 'paper-crane', name: 'Hạc giấy' }],
+    action: 'Vẽ theo bình luận + lồng avatar',
+  },
+]
+
 function prepareTrack(paths: (SVGPathElement | null)[], detailed: boolean) {
   const segments: {
     path: SVGPathElement; length: number; end: number; weight: number; lift: number;
@@ -280,20 +299,14 @@ export default function LiveScreen() {
     <main className="live-screen">
       <div className="live-frame" aria-label="Khung phát dọc 9:16">
         <ul className="live-gift-rules" aria-label="Quà TikTok và phần vẽ">
-          <li>
-            <Image src="/gifts/tiktok-rose.webp" alt="Hoa hồng" width={195} height={195} unoptimized />
-            {' × 10 hoặc '}
-            <Image src="/gifts/tiktok-ice-cream.webp" alt="Kem ốc quế" width={168} height={168} unoptimized />
-            {' × 10 → Vẽ ảnh đại diện'}
-          </li>
-          <li>
-            <Image src="/gifts/tiktok-doughnut.webp" alt="Bánh donut" width={168} height={168} unoptimized />
-            {' × 1 → Vẽ theo bình luận'}
-          </li>
-          <li>
-            <Image src="/gifts/tiktok-paper-crane.webp" alt="Hạc giấy" width={195} height={195} unoptimized />
-            {' × 1 → Vẽ theo bình luận + lồng avatar'}
-          </li>
+          {giftRules.map(({ gifts, action }) => (
+            <li key={action} aria-label={`${gifts.map(({ name }) => name).join(' hoặc ')}. ${action}`}>
+              {gifts.map(({ icon, name }) => (
+                <Image key={icon} src={`/gifts/tiktok-${icon}.webp`} alt={name} width={195} height={195} unoptimized />
+              ))}
+              <span>{' → '}{action}</span>
+            </li>
+          ))}
         </ul>
         {drawing && <AnimatedDrawing key={drawing.id} drawing={drawing} />}
       </div>
