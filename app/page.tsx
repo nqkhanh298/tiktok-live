@@ -1,0 +1,275 @@
+'use client'
+
+import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { descriptionLimit } from '../lib/prompt'
+import { referenceFileError, referenceSizeLimit, referenceTypes } from '../lib/reference'
+import { sampleDescription } from '../lib/live-example'
+import { liveDrawingKey, parseInk, parseStrokes, readLiveDrawing, type Stroke } from '../lib/strokes'
+
+export default function ControlRoom() {
+  const [description, setDescription] = useState('')
+  const [seconds, setSeconds] = useState(20)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [status, setStatus] = useState('')
+  const [idea, setIdea] = useState('')
+  const [hasDrawing, setHasDrawing] = useState(false)
+  const [exporting, setExporting] = useState(false)
+  const [shareUrl, setShareUrl] = useState('')
+  const [exportMessage, setExportMessage] = useState('')
+  const [reference, setReference] = useState<{ file: File; preview: string }>()
+  const referenceInput = useRef<HTMLInputElement>(null)
+  const shareInput = useRef<HTMLInputElement>(null)
+  const pending = useRef(false)
+  const exportPending = useRef(false)
+
+  const preview = reference?.preview
+  useEffect(() => () => { if (preview) URL.revokeObjectURL(preview) }, [preview])
+
+  useEffect(() => {
+    const syncDrawing = () => {
+      try {
+        setHasDrawing(Boolean(readLiveDrawing(localStorage.getItem(liveDrawingKey))))
+      } catch {
+        setHasDrawing(false)
+      }
+    }
+    syncDrawing()
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === liveDrawingKey || event.key === null) {
+        syncDrawing()
+        setShareUrl('')
+        setExportMessage('')
+      }
+    }
+    window.addEventListener('storage', onStorage)
+    return () => window.removeEventListener('storage', onStorage)
+  }, [])
+
+  function selectReference(file?: File) {
+    if (!file) return
+    if (!referenceTypes.includes(file.type) || !file.size || file.size > referenceSizeLimit) {
+      setError(referenceFileError)
+      removeReference()
+      return
+    }
+    setReference({ file, preview: URL.createObjectURL(file) })
+    setError('')
+  }
+
+  function removeReference() {
+    setReference(undefined)
+    if (referenceInput.current) referenceInput.current.value = ''
+  }
+
+  function sendDrawing(strokes: Stroke[], ink: string, color: string | undefined, paintStrokes: Stroke[] | undefined, sample: boolean) {
+    localStorage.setItem(liveDrawingKey, JSON.stringify({
+      id: crypto.randomUUID(),
+      startedAt: Date.now(),
+      seconds,
+      strokes,
+      ink,
+      color,
+      paintStrokes,
+    }))
+    setHasDrawing(true)
+    setShareUrl('')
+    setExportMessage('')
+    setError('')
+    setStatus(sample ? 'Đã gửi bài vẽ mẫu sang màn hình live.' : 'Đã gửi nét vẽ sang màn hình live.')
+  }
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!description.trim() && !reference) return
+    await requestDrawing(false)
+  }
+
+  async function requestDrawing(sample: boolean) {
+    if (pending.current || exportPending.current) return
+    pending.current = true
+    setBusy(true)
+    setError('')
+    setStatus('')
+    setIdea('')
+    try {
+      const body = reference && !sample ? new FormData() : undefined
+      if (body && reference) {
+        body.append('description', description.trim())
+        body.append('reference', reference.file)
+      }
+      const response = await fetch('/api/draw', {
+        method: 'POST',
+        headers: body ? undefined : { 'Content-Type': 'application/json' },
+        body: body ?? JSON.stringify(sample ? { sample: true } : { description: description.trim() }),
+      })
+      const data = await response.json()
+      if (!response.ok) {
+        setError(data.error || 'Chưa nhận được nét vẽ.')
+        return
+      }
+      const strokes = parseStrokes(data.strokes)
+      const ink = parseInk(data.ink)
+      if (!strokes || !ink) {
+        setError('Nét vẽ chưa hợp lệ. Hãy thử lại.')
+        return
+      }
+      sendDrawing(strokes, ink, parseInk(data.color), parseStrokes(data.paintStrokes, 96), sample)
+      if (!sample && typeof data.idea === 'string') setIdea(data.idea)
+    } catch {
+      setError('Không thể gửi nét vẽ. Kiểm tra kết nối và quyền lưu dữ liệu của trình duyệt.')
+    } finally {
+      pending.current = false
+      setBusy(false)
+    }
+  }
+
+  function clearDrawing() {
+    try {
+      localStorage.removeItem(liveDrawingKey)
+      setHasDrawing(false)
+      setShareUrl('')
+      setExportMessage('')
+      setError('')
+      setIdea('')
+      setStatus('Đã xóa bảng trên màn hình live.')
+    } catch {
+      setError('Trình duyệt đang chặn lưu dữ liệu cần để kết nối hai cửa sổ.')
+    }
+  }
+
+  async function exportDrawing() {
+    if (exportPending.current) return
+    exportPending.current = true
+    setExporting(true)
+    setShareUrl('')
+    setExportMessage('')
+    try {
+      const drawing = readLiveDrawing(localStorage.getItem(liveDrawingKey))
+      if (!drawing) {
+        setHasDrawing(false)
+        setExportMessage('Hãy tạo tranh trước khi xuất.')
+        return
+      }
+      const response = await fetch('/api/export', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(drawing),
+      })
+      if (!response.ok) {
+        const result = await response.json()
+        setExportMessage(result.error || 'Chưa xuất được tranh.')
+        return
+      }
+      if (response.headers.get('content-type')?.startsWith('image/png')) {
+        const downloadUrl = URL.createObjectURL(await response.blob())
+        const link = document.createElement('a')
+        link.href = downloadUrl
+        link.download = 've-vui.png'
+        link.click()
+        window.setTimeout(() => URL.revokeObjectURL(downloadUrl), 30_000)
+        setExportMessage('Dịch vụ chia sẻ chưa trả link. Đã gửi file PNG xuống máy bạn.')
+        return
+      }
+      const { url } = await response.json()
+      if (readLiveDrawing(localStorage.getItem(liveDrawingKey))?.id !== drawing.id) return
+      setShareUrl(url)
+      setExportMessage('Link đã sẵn sàng.')
+    } catch {
+      setExportMessage('Chưa xuất được tranh. Hãy thử lại.')
+    } finally {
+      exportPending.current = false
+      setExporting(false)
+    }
+  }
+
+  async function copyShareLink() {
+    try {
+      await navigator.clipboard.writeText(shareUrl)
+      setExportMessage('Đã sao chép link.')
+    } catch {
+      shareInput.current?.select()
+      setExportMessage('Link đã được chọn để bạn sao chép.')
+    }
+  }
+
+  return (
+    <main className="control-room">
+      <header className="control-header">
+        <strong>Vẽ Vui</strong>
+        <a className="open-live" href="/live" target="_blank" rel="noopener">Mở màn hình live ↗</a>
+      </header>
+      <div className="operator-grid">
+        <section aria-labelledby="title">
+          <h1 id="title">Bảng điều khiển</h1>
+          <p className="intro">Nhập bình luận hoặc chọn ảnh tham chiếu để vẽ trên màn hình live.</p>
+          <form onSubmit={submit}>
+            <label htmlFor="description">Mô tả từ bình luận</label>
+            <textarea id="description" value={description} disabled={busy}
+              onChange={event => setDescription(event.target.value)}
+              maxLength={descriptionLimit} placeholder={sampleDescription} rows={4} />
+            <div className="reference-field">
+              <label htmlFor="reference">Ảnh tham chiếu</label>
+              <p id="reference-help">Gửi ảnh riêng hoặc nhập “Vẽ ảnh đính kèm” để giữ nguyên cảnh và cách điệu cho vui. Chỉ mô tả thêm khi bạn muốn thay đổi một chi tiết. JPG, PNG hoặc WebP, tối đa 4 MB.</p>
+              <input ref={referenceInput} id="reference" type="file" accept={referenceTypes.join(',')}
+                disabled={busy} aria-describedby="reference-help"
+                onChange={event => selectReference(event.target.files?.[0])} />
+              {reference && (
+                <div className="reference-preview">
+                  {/* A temporary browser URL previews the selected local file. */}
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={reference.preview} alt="Ảnh tham chiếu đã chọn" />
+                  <span>{reference.file.name}</span>
+                  <button type="button" disabled={busy} onClick={removeReference}>Bỏ ảnh</button>
+                </div>
+              )}
+            </div>
+            <div className="form-footer">
+              <label htmlFor="seconds">Thời lượng vẽ
+                <select id="seconds" value={seconds} onChange={event => setSeconds(Number(event.target.value))} disabled={busy}>
+                  <option value={12}>12 giây</option>
+                  <option value={20}>20 giây</option>
+                  <option value={35}>35 giây</option>
+                </select>
+              </label>
+              <span className="count">{description.length}/{descriptionLimit}</span>
+            </div>
+            <button className="draw" disabled={busy || exporting || (!description.trim() && !reference)}>{busy ? 'Đang chuẩn bị tranh…' : 'Vẽ trên màn hình live'}</button>
+          </form>
+          {error && <p className="error" role="alert">{error}</p>}
+          <p role="status">{busy ? 'Màn hình phát giữ nguyên cho đến khi có nét mới.' : status}</p>
+          {idea && <p className="sketch-idea"><strong>Ý tưởng vẽ</strong> {idea}</p>}
+        </section>
+        <aside className="rehearsal">
+          <h2>Chạy thử hai màn hình</h2>
+          <ol>
+            <li>Mở màn hình live và kéo cửa sổ đó sang màn hình dùng để phát.</li>
+            <li>Bấm <strong>Chạy bài vẽ mẫu</strong> để xem chú chó gặm dép được vẽ nét rồi lên màu.</li>
+            <li>Trong phần mềm phát, đặt canvas dọc 9:16 và lấy vùng khung giấy từ cửa sổ live.</li>
+          </ol>
+          <div className="actions">
+            <button type="button" disabled={busy || exporting} onClick={() => requestDrawing(true)}>Chạy bài vẽ mẫu</button>
+            <button type="button" disabled={busy || exporting} onClick={clearDrawing}>Xóa bảng</button>
+          </div>
+          <section className="export-drawing" aria-label="Chia sẻ tranh">
+            <button type="button" disabled={!hasDrawing || busy || exporting} onClick={exportDrawing}>
+              {exporting ? 'Đang tạo link…' : 'Xuất ảnh & tạo link'}
+            </button>
+            <p>PNG nền kem trơn. Ai có link tmpfiles.org đều tải được ảnh trong 48 giờ.</p>
+            {shareUrl && (
+              <div className="export-link">
+                <label htmlFor="share-link">Link tải ảnh</label>
+                <input id="share-link" ref={shareInput} value={shareUrl} readOnly onFocus={event => event.target.select()} />
+                <div className="actions">
+                  <button type="button" onClick={copyShareLink}>Sao chép link</button>
+                  <a href={shareUrl} target="_blank" rel="noopener noreferrer">Mở trang tải</a>
+                </div>
+              </div>
+            )}
+            {exportMessage && <p role="status">{exportMessage}</p>}
+          </section>
+        </aside>
+      </div>
+    </main>
+  )
+}

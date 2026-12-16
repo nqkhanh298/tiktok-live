@@ -1,0 +1,12 @@
+node_modules/
+.next/
+out/
+.env*
+!.env.example
+benchmark-results/
+*.tsbuildinfo
+next-env.d.ts
+.playwright-mcp/
+.agents/
+.aws/
+.codex/
