@@ -22,6 +22,8 @@ export async function POST(request: Request) {
     const paths = sampleStrokes.map(({ d, color, width }) =>
       `<path d="${d}" stroke="${color}" stroke-width="${width}" fill="none" stroke-linecap="round" stroke-linejoin="round"/>`).join('')
     const fills = [
+      '<path fill="#b8dce5" d="M0 0 H512 V512 H0Z"/>',
+      '<path fill="#ceddaa" d="M0 338 Q127 315 251 342 T512 334 V512 H0Z"/>',
       '<path fill="#e9ad73" d="M175 373 C148 351 146 303 176 275 Q211 246 255 267 Q281 300 264 354 Q254 374 263 390 L180 389 Q155 382 175 373Z"/>',
       '<path fill="#f3bb78" d="M239 226 C235 171 278 142 330 147 C377 150 401 178 405 209 Q449 211 431 230 Q415 251 387 258 Q371 287 337 281 Q286 275 268 242Z"/>',
       '<path fill="#d18a60" d="M257 167 C227 156 202 192 206 228 C209 254 233 260 249 240 Q264 215 267 185Z"/>',
@@ -72,16 +74,16 @@ export async function POST(request: Request) {
     const redraw = Boolean(reference && (!description || isRedrawRequest(description)))
     const idea = description && !redraw ? await buildSketchIdea(description, Boolean(reference)) : undefined
     const prompt = [
-      'Vẽ một doodle phác nhanh bằng tay trên giấy sổ tay, kiểu người ngồi vẽ nghịch để chọc bạn cười. Nét mực than mềm và hơi lệch, có chỗ nhấn tay đậm, chỗ nhấc bút hở nhẹ. Hình cố tình không cân đối, phóng đại một biểu cảm hoặc một cử chỉ, mắt nhìn láu lỉnh hoặc miệng cười lệch khi phù hợp.',
-      'Trò đùa phải đọc được chỉ bằng hình. Bố cục một cảnh, một trò đùa cụ thể, tối đa hai đạo cụ. Ưu tiên một tư thế ngốc nghếch và một gương mặt dễ đọc ở cỡ nhỏ. Nhân vật, hành động và đồ vật chính phải đúng câu gốc.',
-      'Đây là hình phác sổ tay, không phải trang truyện tranh, sticker, logo hay hình minh họa vector. Bối cảnh đầu ra là nền trắng thuần, không có hình cuốn sổ, gáy lò xo, mép giấy hay bề mặt bàn. Chừa lề trắng. Không viền khung, chữ, bong bóng thoại, hiệu ứng 3D hay bóng đổ.',
-      'Dùng nét đậm dễ tách, tránh gạch bóng dày và vân hạt li ti. Tô kín các mảng của chủ thể và đạo cụ bằng màu rõ ràng, phẳng, có thể chừa điểm sáng nhỏ. Giữ cả mảng xám, kem và trắng ngà. Nền trống màu trắng; không bỏ trống phần thân, lông hay quần áo như tranh chưa tô xong.',
+      'Vẽ tranh phác tay vui nhộn. Nét mực than mềm và hơi lệch, có chỗ nhấn tay đậm, chỗ nhấc bút hở nhẹ. Tạo chất hài bằng cách phóng đại có chọn lọc một hoặc hai chi tiết dễ nhận ra, như tay áo rộng hơn, búi tóc to hơn, dáng ngồi co ro hơn hoặc đồ vật quá khổ. Giữ biểu cảm hợp với tình huống. Không tự thêm cười lệch, nhe răng hoặc ánh mắt ranh mãnh.',
+      'Trò đùa phải đọc được chỉ bằng hình. Giữ một cảnh rõ ràng, nhân vật, hành động và đồ vật chính đúng với yêu cầu.',
+      'Giữ nét vẽ phác tay. Tô màu phủ toàn bộ khung vuông tới mép ảnh, kể cả nền. Dùng vài mảng nền lớn, sáng và đơn giản hợp với cảnh để làm nổi chủ thể. Không chừa lề trắng, không vẽ quyển sổ, dòng kẻ, viền khung, chữ, bong bóng thoại hay hiệu ứng 3D.',
+      'Dùng nét đậm dễ tách, tránh gạch bóng dày và vân hạt li ti. Tô kín thân, lông, quần áo và đạo cụ bằng mảng màu phẳng rõ ràng. Giữ màu trắng hoặc kem ở những chi tiết vốn có màu đó, và chừa trắng cho các điểm sáng nhỏ.',
       !redraw && description && 'Bình luận gốc: ' + JSON.stringify(description),
       reference && (redraw
-        ? 'NHIỆM VỤ VẼ LẠI ẢNH GỐC: Vẽ trực tiếp cảnh trong ảnh tham chiếu thành tranh phác tay có màu. Giữ nguyên số lượng chủ thể, đặc điểm và màu nhận diện của từng chủ thể (kể cả vân lông), tư thế, hướng nhìn, góc máy, vị trí tương đối và các vật chính. Chất hài đến từ nét mặt hoặc tỷ lệ hơi phóng đại ngay trên các chủ thể sẵn có. Không thêm người vẽ, bút, tranh, giá vẽ hay nhân vật mới trừ khi có trong ảnh gốc. Không dựng một cảnh khác. Nếu phong cách gợi ý xung đột với bố cục gốc, ưu tiên ảnh gốc.'
-        : 'Lấy ảnh đính kèm làm cảnh gốc. Giữ số lượng và đặc điểm nhận diện của các chủ thể, bố cục và màu gốc ở mọi phần mà bình luận không yêu cầu đổi. Chỉ chỉnh các chi tiết được yêu cầu và cách điệu nhẹ nét mặt cho vui.'),
+        ? 'VẼ LẠI CẢNH TRONG ẢNH. Giữ biểu cảm, hướng nhìn, tư thế, góc máy, bố cục, màu nền, vật dụng và đặc điểm nhận diện của từng chủ thể. Tạo chất hài bằng cách phóng đại một hoặc hai chi tiết vốn có. Nếu gợi ý phong cách xung đột với ảnh, ưu tiên ảnh.'
+        : 'DỰNG CẢNH THEO BÌNH LUẬN. Dùng ảnh để giữ đặc điểm nhận diện riêng của các chủ thể, như màu và vân lông, dáng tai và gương mặt. Bình luận quyết định hành động. Tự đổi tư thế, hướng nhìn, vị trí, góc máy hoặc bối cảnh khi cần để hành động hiện rõ. Ưu tiên đúng hành động trong bình luận nếu nó khác ảnh. Mỗi chủ thể tham gia phải có cử chỉ cụ thể và thấy được điểm tiếp xúc với vật hoặc với nhau. Chọn khoảnh khắc hành động rõ nhất. Ví dụ hai nhân vật tranh một món đồ thì mỗi bên giằng một đầu của cùng món đồ, thân nghiêng về hai phía; đặt món đồ cạnh họ là chưa đủ. Giữ vẻ tự nhiên, biểu cảm theo tình huống và phóng đại chuyển động để tạo chất hài.'),
       idea && 'Ý tưởng hình đã diễn giải: ' + JSON.stringify(idea),
-      !reference && !idea && 'Tự chọn một chi tiết buồn cười phù hợp với cảnh và diễn tả bằng nét mặt, tư thế hoặc một đạo cụ hơi quá khổ.',
+      !reference && !idea && 'Tự chọn một chi tiết buồn cười phù hợp với cảnh, chẳng hạn phóng đại dáng, kích thước hoặc tương quan giữa các đồ vật.',
     ].filter(Boolean).join('\n')
     const image = await generateImage(provider, prompt, reference)
     const drawing = await traceImage(image.bytes)

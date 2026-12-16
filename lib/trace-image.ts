@@ -74,8 +74,24 @@ function tracePaths(skeleton: Uint8Array) {
       const path = [start, neighbor]
       visited.add(edge(start, neighbor))
       let current = neighbor
-      while (graph.get(current)?.length === 2 && current !== start) {
-        const next = graph.get(current)?.find(point => !visited.has(edge(current, point)))
+      while (current !== start) {
+        const previous = path[path.length - 2]
+        const dx = current % size - previous % size
+        const dy = Math.floor(current / size) - Math.floor(previous / size)
+        let next: number | undefined
+        const neighbors = graph.get(current) ?? []
+        let alignment = neighbors.length === 2 ? -Infinity : 0
+        for (const point of neighbors) {
+          if (visited.has(edge(current, point))) continue
+          const x = point % size - current % size
+          const y = Math.floor(point / size) - Math.floor(current / size)
+          const score = (dx * x + dy * y) / Math.hypot(x, y)
+          // At a junction, continue in the closest forward direction.
+          if (score > alignment) {
+            alignment = score
+            next = point
+          }
+        }
         if (next === undefined) break
         visited.add(edge(current, next))
         path.push(next)
@@ -85,6 +101,61 @@ function tracePaths(skeleton: Uint8Array) {
     }
   }
   return paths
+}
+
+function orderPaths(paths: number[][]) {
+  const pending = paths.sort((a, b) => b.length - a.length).slice(0, 700)
+  const ordered = [pending.shift()!]
+  const distance = (a: number, b: number) =>
+    Math.hypot(a % size - b % size, Math.floor(a / size) - Math.floor(b / size))
+  while (pending.length) {
+    const end = ordered[ordered.length - 1].at(-1)!
+    let best = Infinity
+    let chosen = 0
+    let reverse = false
+    for (const [index, path] of pending.entries()) {
+      const forward = distance(end, path[0])
+      const backward = distance(end, path.at(-1)!)
+      const gap = Math.min(forward, backward)
+      // Keep connected strokes first, then favor nearby contours over distant details.
+      const score = gap === 0 ? -1 : gap / (1 + Math.min(0.5, path.length / 200))
+      if (score >= best) continue
+      best = score
+      chosen = index
+      reverse = backward < forward
+    }
+    const [path] = pending.splice(chosen, 1)
+    ordered.push(reverse ? path.reverse() : path)
+  }
+  return ordered
+}
+
+function replaceInkWithNearbyColor(colors: Buffer, inkLayer: Buffer) {
+  const queue = new Int32Array(size * size)
+  const filled = new Uint8Array(queue.length)
+  let head = 0
+  let tail = 0
+  for (let i = 0; i < queue.length; i++) {
+    if (inkLayer[i * 4 + 3]) continue
+    const x = i % size
+    if (x > 0 && x < size - 1 && i >= size && i < queue.length - size
+      && offsets.some(offset => inkLayer[(i + offset) * 4 + 3])) continue
+    filled[i] = 1
+    queue[tail++] = i
+  }
+  const extend = (from: number, to: number) => {
+    if (filled[to]) return
+    filled[to] = 1
+    colors.copy(colors, to * 4, from * 4, from * 4 + 4)
+    queue[tail++] = to
+  }
+  while (head < tail) {
+    const i = queue[head++]
+    if (i % size > 0) extend(i, i - 1)
+    if (i % size < size - 1) extend(i, i + 1)
+    if (i >= size) extend(i, i - size)
+    if (i < queue.length - size) extend(i, i + size)
+  }
 }
 
 function exteriorPaper(rgb: Buffer) {
@@ -135,14 +206,13 @@ export async function traceImage(bytes: Uint8Array): Promise<{ strokes: Stroke[]
     const brightest = Math.max(red, green, blue)
     const chroma = brightest - Math.min(red, green, blue)
     // Trace the dark outline separately from medium-value chromatic paint.
-    const fill = chroma >= 18 && brightest >= 116
     const luminance = Math.round(0.2126 * red + 0.7152 * green + 0.0722 * blue)
+    const fill = chroma >= 18 && luminance >= 115
     pixels[i] = fill ? 255 : luminance
-    if (paper[i]) continue
-    colors[i * 4] = red
-    colors[i * 4 + 1] = green
-    colors[i * 4 + 2] = blue
-    // Keep neutral fills as well, including white fur enclosed by the outline.
+    // Give exposed white paper a soft tint while keeping enclosed whites and source colors.
+    colors[i * 4] = paper[i] ? Math.round(red * 0.35 + 223 * 0.65) : red
+    colors[i * 4 + 1] = paper[i] ? Math.round(green * 0.35 + 234 * 0.65) : green
+    colors[i * 4 + 2] = paper[i] ? Math.round(blue * 0.35 + 228 * 0.65) : blue
     colors[i * 4 + 3] = 255
     if (fill || luminance >= 155) coloredPixels++
   }
@@ -157,14 +227,14 @@ export async function traceImage(bytes: Uint8Array): Promise<{ strokes: Stroke[]
 
   const distances = measureInk(ink)
   const paths = tracePaths(thin(ink))
-  // Longer contours usually establish the recognizable forms before details.
-  paths.sort((a, b) => b.length - a.length)
+  if (paths.length === 0) throw new Error('Image has no traceable lines')
   const strokes: Stroke[] = []
-  for (const path of paths) {
+  for (const path of orderPaths(paths)) {
     if (strokes.length >= 700) break
     for (let start = 0; start < path.length; start += 90) {
       if (strokes.length >= 700) break
-      const chunk = path.slice(Math.max(0, start - 1), start + 91)
+      const chunk = path.slice(start, start + 91)
+      if (start > 0 && chunk.length === 1) break
       const positions = chunk.filter((_, index) => index % 2 === 0 || index === chunk.length - 1)
       const points = positions.map(point => [
         Math.round((point % size + 0.5) * scale),
@@ -189,6 +259,8 @@ export async function traceImage(bytes: Uint8Array): Promise<{ strokes: Stroke[]
     // Preserve the source image's light edge pixels without revealing distant background noise.
     rgba[point * 4 + 3] = Math.max(0, Math.min(255, Math.round((238 - pixels[point]) * 1.3)))
   }
+  // The paint reveal must never redraw graphite edges from the source raster.
+  replaceInkWithNearbyColor(colors, rgba)
   const toPng = async (pixels: Buffer) => {
     const png = await sharp(pixels, { raw: { width: size, height: size, channels: 4 } }).png().toBuffer()
     return 'data:image/png;base64,' + png.toString('base64')

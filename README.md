@@ -76,4 +76,4 @@ Lệnh đầu liệt kê 20 cảnh mà không gọi API. Hai lệnh sau gọi AP
 
 ## Giấy phép
 
-Mã nguồn dùng [MIT License](LICENSE).
+Mã nguồn dùng [MIT License](LICENSE). Font Patrick Hand dùng [SIL Open Font License](public/fonts/patrick-hand-OFL.txt). Hình quà thuộc TikTok, lấy từ catalog Czatbox TT ([Rose](https://czatboxtt.com/en/prezenty-tiktok/5655-rose/), [Ice Cream Cone](https://czatboxtt.com/en/prezenty-tiktok/5827-ice-cream-cone/), [Doughnut](https://czatboxtt.com/en/prezenty-tiktok/5879-doughnut/), [Paper Crane](https://czatboxtt.com/en/prezenty-tiktok/5659-paper-crane/)).

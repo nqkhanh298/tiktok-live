@@ -24,9 +24,20 @@ export type LiveDrawing = {
   color?: string
   colorSweeps?: ColorSweep[]
   paintStrokes?: Stroke[]
+  viewerName?: string
+  eraseStartedAt?: number
 }
 
 export const liveDrawingKey = 've-vui-live-v1'
+export const drawingDurations = [10, 60, 120] as const
+const supportedDrawingDurations: readonly number[] = [...drawingDurations, 12, 20, 35]
+export const eraseDurationMs = 2500
+export const viewerNameLimit = 40
+
+export function parseViewerName(value: unknown): string | undefined {
+  if (typeof value !== 'string') return
+  return value.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, viewerNameLimit).trim() || undefined
+}
 
 export function parseInk(value: unknown): string | undefined {
   if (typeof value === 'string' && value.length < 450_000 && /^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/.test(value)) return value
@@ -48,12 +59,13 @@ export function readLiveDrawing(raw: string | null): LiveDrawing | null {
   try {
     const value = JSON.parse(raw ?? 'null')
     if (!value || typeof value.id !== 'string' || !Number.isFinite(value.startedAt)
-      || ![12, 20, 35].includes(value.seconds)) return null
+      || !supportedDrawingDurations.includes(value.seconds)) return null
     const strokes = parseStrokes(value.strokes)
     const ink = parseInk(value.ink)
     const color = parseInk(value.color)
     if (!strokes || (value.ink !== undefined && !ink) || (value.color !== undefined && !color)) return null
-    return { id: value.id, startedAt: value.startedAt, seconds: value.seconds, strokes, ink, color, colorSweeps: parseColorSweeps(value.colorSweeps), paintStrokes: parseStrokes(value.paintStrokes, 96) }
+    const eraseStartedAt = Number.isFinite(value.eraseStartedAt) ? value.eraseStartedAt as number : undefined
+    return { id: value.id, startedAt: value.startedAt, seconds: value.seconds, strokes, ink, color, colorSweeps: parseColorSweeps(value.colorSweeps), paintStrokes: parseStrokes(value.paintStrokes, 96), viewerName: parseViewerName(value.viewerName), eraseStartedAt }
   } catch {
     return null
   }

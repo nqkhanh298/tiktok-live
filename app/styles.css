@@ -15,7 +15,8 @@ h1 { font-family: Georgia, serif; font-size: clamp(2.45rem, 5vw, 4.2rem); letter
 form { margin-top: 26px; }
 label { display: block; font-weight: 700; }
 textarea { display: block; width: 100%; padding: 14px; margin-top: 8px; resize: vertical; }
-textarea, button, select, .open-live { font: inherit; color: inherit; background: #fffef8; border: 1px solid #aab2a2; border-radius: 10px; }
+textarea, #viewer-name, button, select, .open-live { font: inherit; color: inherit; background: #fffef8; border: 1px solid #aab2a2; border-radius: 10px; }
+#viewer-name { display: block; width: 100%; padding: 10px 14px; margin: 8px 0 16px; }
 button, select, .open-live { padding: 9px 13px; cursor: pointer; }
 .open-live { text-decoration: none; }
 .form-footer { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 10px 0 16px; }
@@ -85,6 +86,31 @@ button:disabled { cursor: default; opacity: .65; }
   mix-blend-mode: multiply;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='150' height='150'%3E%3Cfilter id='grain'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.72' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Cpath fill='%23fff' filter='url(%23grain)' d='M0 0h150v150H0z'/%3E%3C/svg%3E");
 }
+@font-face {
+  font-family: "Patrick Hand";
+  src: url("/fonts/patrick-hand.ttf") format("truetype");
+  font-display: swap;
+}
+.live-gift-rules {
+  position: absolute;
+  top: calc(var(--rule-gap) * 3 - 1.14em);
+  left: 13%;
+  z-index: 1;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: #374967;
+  font: 400 clamp(.65rem, 4.5cqw, 3rem)/1 "Patrick Hand", cursive;
+  white-space: nowrap;
+}
+.live-gift-rules li {
+  height: var(--rule-gap);
+}
+.live-gift-rules img {
+  width: 1.35em;
+  height: 1.35em;
+  vertical-align: -.28em;
+}
 .drawing {
   position: absolute;
   top: 22%;
@@ -93,4 +119,5 @@ button:disabled { cursor: default; opacity: .65; }
   height: auto;
   aspect-ratio: 1;
 }
+.drawing-signature { font-family: "Patrick Hand", cursive; fill: #374967; }
 @media (max-width: 720px) { .operator-grid { grid-template-columns: minmax(0, 1fr); } }

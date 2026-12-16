@@ -1,9 +1,10 @@
 'use client'
 
+import Image from 'next/image'
 import { useEffect, useRef, useState } from 'react'
-import { liveDrawingKey, readLiveDrawing, type LiveDrawing } from '../../lib/strokes'
+import { eraseDurationMs, liveDrawingKey, readLiveDrawing, type LiveDrawing } from '../../lib/strokes'
 
-function prepareTrack(paths: (SVGPathElement | null)[]) {
+function prepareTrack(paths: (SVGPathElement | null)[], detailed: boolean) {
   const segments: {
     path: SVGPathElement; length: number; end: number; weight: number; lift: number;
     start: DOMPoint; previousEnd?: DOMPoint;
@@ -21,11 +22,20 @@ function prepareTrack(paths: (SVGPathElement | null)[]) {
     if (!Number.isFinite(length) || length <= 0) continue
     const start = path.getPointAtLength(0)
     const gap = previousEnd ? Math.hypot(start.x - previousEnd.x, start.y - previousEnd.y) : 0
-    const lift = gap > 12 ? Math.min(18, gap * 0.16) : 0
+    const lift = gap > 2 ? Math.max(3, gap * (detailed ? 0.32 : 0.24)) : 0
     const weight = Math.max(length, 12) + lift
     totalWeight += weight
     segments.push({ path, length, end: totalWeight, weight, lift, start, previousEnd })
     previousEnd = path.getPointAtLength(length)
+  }
+  if (detailed && segments.length) {
+    // Reserve some time per stroke so tiny details remain visible beside long contours.
+    const extraPerStroke = totalWeight / segments.length * 0.5
+    segments.forEach((segment, index) => {
+      segment.weight += extraPerStroke
+      segment.end += (index + 1) * extraPerStroke
+    })
+    totalWeight = segments[segments.length - 1].end
   }
   let cursor = 0
 
@@ -37,9 +47,12 @@ function prepareTrack(paths: (SVGPathElement | null)[]) {
       path.style.strokeDashoffset = '0'
     }
     const segment = segments[cursor]
-    if (!segment || !tool || progress >= 1) return
+    if (!segment || progress >= 1) {
+      tool?.setAttribute('visibility', 'hidden')
+      return
+    }
 
-    if (coloring) tool.style.setProperty('--pigment', segment.path.dataset.pigment ?? '#26766d')
+    if (coloring) tool?.style.setProperty('--pigment', segment.path.dataset.pigment ?? '#26766d')
     const elapsed = Math.max(0, segment.weight - (segment.end - position))
     if (segment.previousEnd && elapsed < segment.lift) {
       const t = elapsed / segment.lift
@@ -49,7 +62,8 @@ function prepareTrack(paths: (SVGPathElement | null)[]) {
       return
     }
     const t = (elapsed - segment.lift) / (segment.weight - segment.lift)
-    const fraction = t * t * (3 - 2 * t)
+    const eased = t * t * (3 - 2 * t)
+    const fraction = detailed ? (t + eased) / 2 : eased
     segment.path.style.visibility = fraction > 0 ? 'visible' : 'hidden'
     segment.path.style.strokeDashoffset = String(1 - fraction)
     const point = segment.path.getPointAtLength(segment.length * fraction)
@@ -60,7 +74,7 @@ function prepareTrack(paths: (SVGPathElement | null)[]) {
 function placeTool(tool: SVGGElement | null, x: number, y: number, angle: number, lifted = false) {
   tool?.setAttribute('transform', `translate(${x} ${y}) rotate(${angle})`)
   tool?.setAttribute('visibility', 'visible')
-  tool?.setAttribute('opacity', lifted ? '0.66' : '1')
+  tool?.setAttribute('opacity', lifted ? '0.94' : '1')
 }
 
 function AnimatedDrawing({ drawing }: { drawing: LiveDrawing }) {
@@ -68,32 +82,42 @@ function AnimatedDrawing({ drawing }: { drawing: LiveDrawing }) {
   const paintPaths = useRef<(SVGPathElement | null)[]>([])
   const pencil = useRef<SVGGElement>(null)
   const marker = useRef<SVGGElement>(null)
+  const colorLayer = useRef<SVGImageElement>(null)
+  const signature = useRef<SVGTextElement>(null)
   const painted = useRef<SVGRectElement>(null)
   const activeSweep = useRef<SVGRectElement>(null)
+  const erasePath = useRef<SVGPathElement>(null)
+  const eraser = useRef<SVGGElement>(null)
+  const eraseStartedAt = drawing.eraseStartedAt
 
   useEffect(() => {
     const pencilTool = pencil.current
     const markerTool = marker.current
+    const colorImage = colorLayer.current
     const paintedArea = painted.current
     const sweepArea = activeSweep.current
-    const drawOutline = prepareTrack(paths.current)
-    const paint = prepareTrack(paintPaths.current)
+    const detailed = drawing.seconds >= 60
+    const drawOutline = prepareTrack(paths.current, detailed)
+    const paint = prepareTrack(paintPaths.current, detailed)
     const sweeps = drawing.colorSweeps ?? Array.from({ length: 8 }, (_, index) => ({
       x: index * 64, y: 0, width: 64, height: 512,
     }))
     let frame = 0
-    const outlineEnd = drawing.color ? (drawing.paintStrokes ? 0.65 : 0.78) : 1
+    const outlineEnd = drawing.color ? 0.76 : 1
     const started = performance.now() - Math.max(0, Date.now() - drawing.startedAt)
     const drawFrame = () => {
-      const progress = Math.min(1, (performance.now() - started) / (drawing.seconds * 1000))
-      pencilTool?.setAttribute('visibility', 'hidden')
-      markerTool?.setAttribute('visibility', 'hidden')
-      drawOutline(progress / outlineEnd, pencilTool)
+      const elapsed = eraseStartedAt === undefined ? performance.now() - started : eraseStartedAt - drawing.startedAt
+      const progress = Math.min(1, Math.max(0, elapsed / (drawing.seconds * 1000)))
+      signature.current?.setAttribute('visibility', progress === 1 ? 'visible' : 'hidden')
+      drawOutline(progress / outlineEnd, eraseStartedAt === undefined ? pencilTool : null)
       if (drawing.color && drawing.paintStrokes && progress >= outlineEnd) {
-        paint((progress - outlineEnd) / (1 - outlineEnd), markerTool, true)
+        paint((progress - outlineEnd) / (1 - outlineEnd), eraseStartedAt === undefined ? markerTool : null, true)
+        if (progress === 1) colorImage?.removeAttribute('mask')
+        else colorImage?.setAttribute('mask', 'url(#live-paint-mask)')
       }
       if (drawing.color && paintedArea && sweepArea && progress >= outlineEnd) {
         if (progress === 1) {
+          markerTool?.setAttribute('visibility', 'hidden')
           paintedArea.setAttribute('width', '512')
           sweepArea.setAttribute('height', '0')
         } else {
@@ -109,14 +133,37 @@ function AnimatedDrawing({ drawing }: { drawing: LiveDrawing }) {
           sweepArea.setAttribute('y', String(y))
           sweepArea.setAttribute('width', String(sweep.width))
           sweepArea.setAttribute('height', String(height))
-          placeTool(markerTool, sweep.x + sweep.width / 2, down ? y + height : y, down ? 124 : 139)
+          if (eraseStartedAt === undefined) placeTool(markerTool, sweep.x + sweep.width / 2, down ? y + height : y, down ? 124 : 139)
         }
       }
-      if (progress < 1) frame = requestAnimationFrame(drawFrame)
+      if (progress < 1 && eraseStartedAt === undefined) frame = requestAnimationFrame(drawFrame)
     }
     drawFrame()
     return () => cancelAnimationFrame(frame)
-  }, [drawing])
+  }, [drawing, eraseStartedAt])
+
+  useEffect(() => {
+    const path = erasePath.current
+    const tool = eraser.current
+    if (eraseStartedAt === undefined || !path || !tool) return
+    const started = performance.now() - Math.max(0, Date.now() - eraseStartedAt)
+    const distance = path.getTotalLength()
+    let frame = 0
+    const erase = () => {
+      const progress = Math.min(1, (performance.now() - started) / eraseDurationMs)
+      path.style.visibility = progress > 0 ? 'visible' : 'hidden'
+      path.style.strokeDashoffset = String(1 - progress)
+      if (progress === 1) {
+        tool.setAttribute('visibility', 'hidden')
+        return
+      }
+      const point = path.getPointAtLength(distance * progress)
+      placeTool(tool, point.x, point.y, -12 + Math.sin(progress * 8 * Math.PI) * 5)
+      frame = requestAnimationFrame(erase)
+    }
+    erase()
+    return () => cancelAnimationFrame(frame)
+  }, [eraseStartedAt])
 
   const inkPaths = drawing.strokes.map((stroke, index) => (
         <path key={index} ref={element => { paths.current[index] = element }}
@@ -127,43 +174,70 @@ function AnimatedDrawing({ drawing }: { drawing: LiveDrawing }) {
 
   return (
     <svg className="drawing" viewBox="0 0 512 512" role="img" aria-label="Tranh hoạt hình vẽ từng nét">
-      {drawing.color && (
-        drawing.paintStrokes ? (
+      {eraseStartedAt !== undefined && (
+        <defs>
+          <mask id="live-erase-mask" maskUnits="userSpaceOnUse" x="0" y="0" width="512" height="512">
+            <rect width="512" height="512" fill="white" />
+            <path ref={erasePath} d="M 0 56 H 512 V 185 H 0 V 314 H 512 V 443 H 0"
+              fill="none" stroke="black" strokeWidth="142" strokeLinecap="round" strokeLinejoin="round"
+              pathLength={1} strokeDasharray="1 1" strokeDashoffset={1} visibility="hidden" />
+          </mask>
+        </defs>
+      )}
+      <g mask={eraseStartedAt !== undefined ? 'url(#live-erase-mask)' : undefined}>
+        {drawing.color && (
+          drawing.paintStrokes ? (
+            <>
+              <defs>
+                <mask id="live-paint-mask" maskUnits="userSpaceOnUse" x="0" y="0" width="512" height="512">
+                  {drawing.paintStrokes.map((stroke, index) => (
+                    <path key={index} ref={element => { paintPaths.current[index] = element }}
+                      d={stroke.d} data-pigment={stroke.color} stroke="white" strokeWidth={stroke.width}
+                      fill="none" pathLength={1} strokeDasharray="1 1" strokeDashoffset={1}
+                      strokeLinecap="round" visibility="hidden" />
+                  ))}
+                </mask>
+              </defs>
+              <image ref={colorLayer} href={drawing.color} width="512" height="512" mask="url(#live-paint-mask)" />
+            </>
+          ) : (
+            <>
+              <defs>
+                <clipPath id="live-color-reveal" clipPathUnits="userSpaceOnUse">
+                  <rect ref={painted} x="0" y="0" width="0" height="512" />
+                  <rect ref={activeSweep} width="0" height="0" />
+                </clipPath>
+              </defs>
+              <image href={drawing.color} width="512" height="512" clipPath="url(#live-color-reveal)" />
+            </>
+          )
+        )}
+        {drawing.ink ? (
           <>
             <defs>
-              <mask id="live-paint-mask" maskUnits="userSpaceOnUse" x="0" y="0" width="512" height="512">
-                {drawing.paintStrokes.map((stroke, index) => (
-                  <path key={index} ref={element => { paintPaths.current[index] = element }}
-                    d={stroke.d} data-pigment={stroke.color} stroke="white" strokeWidth={stroke.width}
-                    fill="none" pathLength={1} strokeDasharray="1 1" strokeDashoffset={1}
-                    strokeLinecap="round" visibility="hidden" />
-                ))}
+              <mask id="live-ink-reveal" maskUnits="userSpaceOnUse" x="0" y="0" width="512" height="512">
+                {inkPaths}
               </mask>
             </defs>
-            <image href={drawing.color} width="512" height="512" mask="url(#live-paint-mask)" />
+            <image href={drawing.ink} width="512" height="512" mask="url(#live-ink-reveal)" />
           </>
-        ) : (
-          <>
-            <defs>
-              <clipPath id="live-color-reveal" clipPathUnits="userSpaceOnUse">
-                <rect ref={painted} x="0" y="0" width="0" height="512" />
-                <rect ref={activeSweep} width="0" height="0" />
-              </clipPath>
-            </defs>
-            <image href={drawing.color} width="512" height="512" clipPath="url(#live-color-reveal)" />
-          </>
-        )
+        ) : inkPaths}
+        {drawing.viewerName && (
+          <text ref={signature} className="drawing-signature" x="492" y="27" visibility="hidden"
+            textAnchor="end" fontSize={Math.min(22, 280 / drawing.viewerName.length)}
+            transform="rotate(-4 492 27)" stroke="#fff9ed" strokeWidth=".65" strokeLinejoin="round" paintOrder="stroke">
+            {drawing.viewerName}
+          </text>
+        )}
+      </g>
+      {eraseStartedAt !== undefined && (
+        <g ref={eraser} data-tool="eraser" visibility="hidden" aria-hidden="true">
+          <rect x="-42" y="-60" width="84" height="120" rx="17" fill="#e78f88" stroke="#623d35" strokeWidth="2" />
+          <path d="M -42 -23 H 42 V 29 H -42 Z" fill="#fff2d6" stroke="#623d35" strokeWidth="2" />
+          <path d="M -32 -8 H 31 M -32 3 H 18" fill="none" stroke="#be8472" strokeWidth="3" strokeLinecap="round" />
+          <path d="M -33 -38 V -44 Q -33 -51 -25 -51 H 10" fill="none" stroke="#ffc2b7" strokeWidth="3" strokeLinecap="round" />
+        </g>
       )}
-      {drawing.ink ? (
-        <>
-          <defs>
-            <mask id="live-ink-reveal" maskUnits="userSpaceOnUse" x="0" y="0" width="512" height="512">
-              {inkPaths}
-            </mask>
-          </defs>
-          <image href={drawing.ink} width="512" height="512" mask="url(#live-ink-reveal)" />
-        </>
-      ) : inkPaths}
       <g ref={pencil} data-tool="pencil" visibility="hidden" aria-hidden="true" stroke="#252d28" strokeWidth="1.4" strokeLinejoin="round">
         <path d="M0 0 L-13 -5 H-48 V5 H-13Z" fill="#efb94e" />
         <path d="M0 0 L-13 -5 V5Z" fill="#f3d1a3" />
@@ -187,7 +261,9 @@ export default function LiveScreen() {
   useEffect(() => {
     const sync = () => {
       try {
-        setDrawing(readLiveDrawing(localStorage.getItem(liveDrawingKey)))
+        const stored = readLiveDrawing(localStorage.getItem(liveDrawingKey))
+        const erased = stored?.eraseStartedAt !== undefined && Date.now() - stored.eraseStartedAt >= eraseDurationMs
+        setDrawing(erased ? null : stored)
       } catch {
         setDrawing(null)
       }
@@ -203,6 +279,22 @@ export default function LiveScreen() {
   return (
     <main className="live-screen">
       <div className="live-frame" aria-label="Khung phát dọc 9:16">
+        <ul className="live-gift-rules" aria-label="Quà TikTok và phần vẽ">
+          <li>
+            <Image src="/gifts/tiktok-rose.webp" alt="Hoa hồng" width={195} height={195} unoptimized />
+            {' × 10 hoặc '}
+            <Image src="/gifts/tiktok-ice-cream.webp" alt="Kem ốc quế" width={168} height={168} unoptimized />
+            {' × 10 → Vẽ ảnh đại diện'}
+          </li>
+          <li>
+            <Image src="/gifts/tiktok-doughnut.webp" alt="Bánh donut" width={168} height={168} unoptimized />
+            {' × 1 → Vẽ theo bình luận'}
+          </li>
+          <li>
+            <Image src="/gifts/tiktok-paper-crane.webp" alt="Hạc giấy" width={195} height={195} unoptimized />
+            {' × 1 → Vẽ theo bình luận + lồng avatar'}
+          </li>
+        </ul>
         {drawing && <AnimatedDrawing key={drawing.id} drawing={drawing} />}
       </div>
     </main>

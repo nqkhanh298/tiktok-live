@@ -61,7 +61,7 @@ export function planPaintStrokes(rgba: Uint8Array, size: number): Stroke[] {
       for (const [i, candidate] of patches.entries()) {
         const travel = Math.min(distance(previous.end, candidate.start), distance(previous.end, candidate.end))
         const pigmentChange = candidate.color.reduce((sum, value, channel) => sum + Math.abs(value - previous!.color[channel]), 0)
-        const score = travel + pigmentChange * 0.5
+        const score = travel + pigmentChange * 0.2
         if (score < best) {
           best = score
           index = i

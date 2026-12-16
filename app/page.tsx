@@ -4,11 +4,12 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { descriptionLimit } from '../lib/prompt'
 import { referenceFileError, referenceSizeLimit, referenceTypes } from '../lib/reference'
 import { sampleDescription } from '../lib/live-example'
-import { liveDrawingKey, parseInk, parseStrokes, readLiveDrawing, type Stroke } from '../lib/strokes'
+import { drawingDurations, eraseDurationMs, liveDrawingKey, parseInk, parseStrokes, parseViewerName, readLiveDrawing, viewerNameLimit, type Stroke } from '../lib/strokes'
 
 export default function ControlRoom() {
   const [description, setDescription] = useState('')
-  const [seconds, setSeconds] = useState(20)
+  const [viewerName, setViewerName] = useState('')
+  const [seconds, setSeconds] = useState<number>(drawingDurations[0])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [status, setStatus] = useState('')
@@ -29,7 +30,8 @@ export default function ControlRoom() {
   useEffect(() => {
     const syncDrawing = () => {
       try {
-        setHasDrawing(Boolean(readLiveDrawing(localStorage.getItem(liveDrawingKey))))
+        const drawing = readLiveDrawing(localStorage.getItem(liveDrawingKey))
+        setHasDrawing(Boolean(drawing && drawing.eraseStartedAt === undefined))
       } catch {
         setHasDrawing(false)
       }
@@ -71,6 +73,7 @@ export default function ControlRoom() {
       ink,
       color,
       paintStrokes,
+      viewerName: sample ? undefined : parseViewerName(viewerName),
     }))
     setHasDrawing(true)
     setShareUrl('')
@@ -126,13 +129,26 @@ export default function ControlRoom() {
 
   function clearDrawing() {
     try {
-      localStorage.removeItem(liveDrawingKey)
+      const drawing = readLiveDrawing(localStorage.getItem(liveDrawingKey))
+      if (!drawing || drawing.eraseStartedAt !== undefined) return
+      const eraseStartedAt = Date.now()
+      localStorage.setItem(liveDrawingKey, JSON.stringify({ ...drawing, eraseStartedAt }))
       setHasDrawing(false)
       setShareUrl('')
       setExportMessage('')
       setError('')
       setIdea('')
-      setStatus('Đã xóa bảng trên màn hình live.')
+      setStatus('Đang tẩy tranh trên màn hình live…')
+      window.setTimeout(() => {
+        try {
+          const current = readLiveDrawing(localStorage.getItem(liveDrawingKey))
+          if (current?.id !== drawing.id || current.eraseStartedAt !== eraseStartedAt) return
+          localStorage.removeItem(liveDrawingKey)
+          setStatus('Đã xóa bảng trên màn hình live.')
+        } catch {
+          setError('Không thể cập nhật trạng thái lưu của bảng vẽ.')
+        }
+      }, eraseDurationMs)
     } catch {
       setError('Trình duyệt đang chặn lưu dữ liệu cần để kết nối hai cửa sổ.')
     }
@@ -146,7 +162,7 @@ export default function ControlRoom() {
     setExportMessage('')
     try {
       const drawing = readLiveDrawing(localStorage.getItem(liveDrawingKey))
-      if (!drawing) {
+      if (!drawing || drawing.eraseStartedAt !== undefined) {
         setHasDrawing(false)
         setExportMessage('Hãy tạo tranh trước khi xuất.')
         return
@@ -204,6 +220,10 @@ export default function ControlRoom() {
           <h1 id="title">Bảng điều khiển</h1>
           <p className="intro">Nhập bình luận hoặc chọn ảnh tham chiếu để vẽ trên màn hình live.</p>
           <form onSubmit={submit}>
+            <label htmlFor="viewer-name">Tên người xem (tùy chọn)</label>
+            <input id="viewer-name" type="text" value={viewerName} disabled={busy}
+              onChange={event => setViewerName(event.target.value)}
+              maxLength={viewerNameLimit} placeholder="Tên dùng để ký tranh" />
             <label htmlFor="description">Mô tả từ bình luận</label>
             <textarea id="description" value={description} disabled={busy}
               onChange={event => setDescription(event.target.value)}
@@ -227,9 +247,9 @@ export default function ControlRoom() {
             <div className="form-footer">
               <label htmlFor="seconds">Thời lượng vẽ
                 <select id="seconds" value={seconds} onChange={event => setSeconds(Number(event.target.value))} disabled={busy}>
-                  <option value={12}>12 giây</option>
-                  <option value={20}>20 giây</option>
-                  <option value={35}>35 giây</option>
+                  {drawingDurations.map(duration => (
+                    <option key={duration} value={duration}>{duration} giây</option>
+                  ))}
                 </select>
               </label>
               <span className="count">{description.length}/{descriptionLimit}</span>
@@ -249,7 +269,7 @@ export default function ControlRoom() {
           </ol>
           <div className="actions">
             <button type="button" disabled={busy || exporting} onClick={() => requestDrawing(true)}>Chạy bài vẽ mẫu</button>
-            <button type="button" disabled={busy || exporting} onClick={clearDrawing}>Xóa bảng</button>
+            <button type="button" disabled={!hasDrawing || busy || exporting} onClick={clearDrawing}>Xóa bảng</button>
           </div>
           <section className="export-drawing" aria-label="Chia sẻ tranh">
             <button type="button" disabled={!hasDrawing || busy || exporting} onClick={exportDrawing}>

@@ -1,4 +1,5 @@
 import sharp from 'sharp'
+import { join } from 'node:path'
 import { readLiveDrawing } from '../../../lib/strokes'
 
 export const runtime = 'nodejs'
@@ -17,7 +18,7 @@ export async function POST(request: Request) {
   const input = await request.text()
   if (input.length > maxBodyBytes) return Response.json({ error: 'Tranh vượt kích thước xuất ảnh.' }, { status: 413 })
   const drawing = readLiveDrawing(input)
-  if (!drawing) return Response.json({ error: 'Chưa có tranh hợp lệ để xuất.' }, { status: 400 })
+  if (!drawing || drawing.eraseStartedAt !== undefined) return Response.json({ error: 'Chưa có tranh hợp lệ để xuất.' }, { status: 400 })
 
   let png: Buffer
   try {
@@ -42,6 +43,28 @@ export async function POST(request: Request) {
     png = await sharp(cropped.data).flatten({ background })
       .extend({ top: padding, right: padding, bottom: padding, left: padding, background })
       .png().toBuffer()
+    if (drawing.viewerName) {
+      const name = drawing.viewerName.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      const signature = await sharp({ text: {
+        text: `<span foreground="#374967">${name}</span>`,
+        font: 'Patrick Hand 20',
+        fontfile: join(process.cwd(), 'public/fonts/patrick-hand.ttf'),
+        wrap: 'none',
+        rgba: true,
+      } }).png().toBuffer()
+      const signedWidth = Math.max(160, cropped.info.width)
+      const label = await sharp(signature).resize({ width: Math.min(280, signedWidth), withoutEnlargement: true })
+        .png().toBuffer({ resolveWithObject: true })
+      const withSpace = await sharp(png).extend({
+        top: label.info.height + padding, left: 0, right: signedWidth - cropped.info.width,
+        bottom: 0, background,
+      }).png().toBuffer()
+      png = await sharp(withSpace).composite([{
+        input: label.data,
+        left: signedWidth + padding - label.info.width,
+        top: padding,
+      }]).png().toBuffer()
+    }
   } catch {
     return Response.json({ error: 'Không ghép được các lớp của tranh.' }, { status: 400 })
   }
