@@ -1,4 +1,5 @@
-export type Stroke = { d: string; color: string; width: number }
+export type Stroke = { d: string; color: string; width: number; paintTile?: ColorSweep; paintPixels?: number }
+export type PaintMask = { color: string; mask: string }
 export type ColorSweep = { x: number; y: number; width: number; height: number }
 
 export function parseStrokes(value: unknown, maxWidth = 64): Stroke[] | undefined {
@@ -10,7 +11,11 @@ export function parseStrokes(value: unknown, maxWidth = 64): Stroke[] | undefine
       || typeof stroke.color !== 'string' || !/^#[0-9a-f]{6}$/i.test(stroke.color)
       || typeof stroke.width !== 'number' || !Number.isFinite(stroke.width)
       || stroke.width < 1 || stroke.width > maxWidth) return
-    strokes.push({ d: stroke.d, color: stroke.color, width: stroke.width })
+    strokes.push({
+      d: stroke.d, color: stroke.color, width: stroke.width,
+      paintTile: parseColorSweeps([stroke.paintTile])?.[0],
+      paintPixels: Number.isSafeInteger(stroke.paintPixels) && stroke.paintPixels > 0 ? stroke.paintPixels : undefined,
+    })
   }
   return strokes
 }
@@ -24,6 +29,7 @@ export type LiveDrawing = {
   color?: string
   colorSweeps?: ColorSweep[]
   paintStrokes?: Stroke[]
+  paintMasks?: PaintMask[]
   viewerName?: string
   eraseStartedAt?: number
 }
@@ -41,6 +47,17 @@ export function parseViewerName(value: unknown): string | undefined {
 
 export function parseInk(value: unknown): string | undefined {
   if (typeof value === 'string' && value.length < 450_000 && /^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/.test(value)) return value
+}
+
+export function parsePaintMasks(value: unknown): PaintMask[] | undefined {
+  if (!Array.isArray(value) || value.length < 1 || value.length > 6) return
+  const masks: PaintMask[] = []
+  for (const entry of value) {
+    const mask = parseInk(entry?.mask)
+    if (!mask || typeof entry.color !== 'string' || !/^#[0-9a-f]{6}$/.test(entry.color)) return
+    masks.push({ color: entry.color, mask })
+  }
+  if (masks.reduce((sum, mask) => sum + mask.mask.length, 0) <= 450_000) return masks
 }
 
 export function parseColorSweeps(value: unknown): ColorSweep[] | undefined {
@@ -65,7 +82,7 @@ export function readLiveDrawing(raw: string | null): LiveDrawing | null {
     const color = parseInk(value.color)
     if (!strokes || (value.ink !== undefined && !ink) || (value.color !== undefined && !color)) return null
     const eraseStartedAt = Number.isFinite(value.eraseStartedAt) ? value.eraseStartedAt as number : undefined
-    return { id: value.id, startedAt: value.startedAt, seconds: value.seconds, strokes, ink, color, colorSweeps: parseColorSweeps(value.colorSweeps), paintStrokes: parseStrokes(value.paintStrokes, 96), viewerName: parseViewerName(value.viewerName), eraseStartedAt }
+    return { id: value.id, startedAt: value.startedAt, seconds: value.seconds, strokes, ink, color, colorSweeps: parseColorSweeps(value.colorSweeps), paintStrokes: parseStrokes(value.paintStrokes, 96), paintMasks: parsePaintMasks(value.paintMasks), viewerName: parseViewerName(value.viewerName), eraseStartedAt }
   } catch {
     return null
   }

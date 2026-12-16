@@ -1,5 +1,5 @@
 import sharp from 'sharp'
-import type { Stroke } from './strokes'
+import type { PaintMask, Stroke } from './strokes'
 import { planPaintStrokes } from './paint-paths'
 
 const size = 288
@@ -190,7 +190,29 @@ function exteriorPaper(rgb: Buffer) {
   return exterior
 }
 
-export async function traceImage(bytes: Uint8Array): Promise<{ strokes: Stroke[]; ink: string; color?: string; paintStrokes?: Stroke[] }> {
+function addColorContours(colors: Buffer, ink: Uint8Array) {
+  const contours = new Uint8Array(ink.length)
+  const contrast = (a: number, b: number) => {
+    const i = a * 4
+    const j = b * 4
+    return Math.abs(colors[i] - colors[j]) + Math.abs(colors[i + 1] - colors[j + 1]) + Math.abs(colors[i + 2] - colors[j + 2])
+  }
+  for (let y = 3; y < size - 3; y++) {
+    for (let x = 3; x < size - 3; x++) {
+      const i = y * size + x
+      if (ink[i] || offsets.some(offset => ink[i + offset])) continue
+      // Keep crisp boundaries between color regions, including light-on-light edges.
+      const horizontal = contrast(i, i + size) >= 84 &&
+        (contrast(i - 1, i + size - 1) >= 60 || contrast(i + 1, i + size + 1) >= 60)
+      const vertical = contrast(i, i + 1) >= 84 &&
+        (contrast(i - size, i - size + 1) >= 60 || contrast(i + size, i + size + 1) >= 60)
+      if (horizontal || vertical) contours[i] = 1
+    }
+  }
+  return contours
+}
+
+export async function traceImage(bytes: Uint8Array): Promise<{ strokes: Stroke[]; ink: string; color?: string; paintStrokes?: Stroke[]; paintMasks?: PaintMask[] }> {
   const rgb = await sharp(bytes, { limitInputPixels: 16_000_000 })
     .flatten({ background: '#ffffff' })
     .resize(size, size, { fit: 'contain', background: '#ffffff' })
@@ -228,11 +250,25 @@ export async function traceImage(bytes: Uint8Array): Promise<{ strokes: Stroke[]
   const darkDepth = measureInk(dark)
   const distanceToFill = measureInk(Uint8Array.from(darkDepth, depth => depth >= fillRadius ? 0 : 1))
   const ink = Uint8Array.from(dark, (value, index) => value && distanceToFill[index] >= fillRadius ? 1 : 0)
-  const inkCount = ink.reduce((sum, value) => sum + value, 0)
+  const rgba = Buffer.alloc(ink.length * 4)
+  for (let point = 0; point < ink.length; point++) {
+    const x = point % size
+    if (point < size || point >= ink.length - size || x === 0 || x === size - 1) continue
+    if (!ink[point] && !offsets.some(offset => ink[point + offset])) continue
+    rgba[point * 4] = 37
+    rgba[point * 4 + 1] = 45
+    rgba[point * 4 + 2] = 40
+    rgba[point * 4 + 3] = Math.max(0, Math.min(255, Math.round((238 - pixels[point]) * 1.3)))
+  }
+  // Remove graphite from paint before adding guide lines for color boundaries.
+  replaceInkWithNearbyColor(colors, rgba)
+  const contours = addColorContours(colors, ink)
+  const outline = Uint8Array.from(ink, (value, index) => value || contours[index])
+  const inkCount = outline.reduce((sum, value) => sum + value, 0)
   if (inkCount < 100 || inkCount > ink.length * 0.55) throw new Error('Image has insufficient line contrast')
 
-  const distances = measureInk(ink)
-  const paths = tracePaths(thin(ink))
+  const distances = measureInk(outline)
+  const paths = tracePaths(thin(outline))
   if (paths.length === 0) throw new Error('Image has no traceable lines')
   const strokes: Stroke[] = []
   for (const path of orderPaths(paths)) {
@@ -254,23 +290,17 @@ export async function traceImage(bytes: Uint8Array): Promise<{ strokes: Stroke[]
   }
   if (strokes.length < 2) throw new Error('Image has too few traceable lines')
 
-  const rgba = Buffer.alloc(ink.length * 4)
-  for (let point = 0; point < ink.length; point++) {
-    const x = point % size
-    if (point < size || point >= ink.length - size || x === 0 || x === size - 1) continue
-    if (!ink[point] && !offsets.some(offset => ink[point + offset])) continue
+  for (let point = 0; point < contours.length; point++) {
+    if (!contours[point]) continue
     rgba[point * 4] = 37
     rgba[point * 4 + 1] = 45
     rgba[point * 4 + 2] = 40
-    // Preserve the source image's light edge pixels without revealing distant background noise.
-    rgba[point * 4 + 3] = Math.max(0, Math.min(255, Math.round((238 - pixels[point]) * 1.3)))
+    rgba[point * 4 + 3] = Math.max(rgba[point * 4 + 3], 155)
   }
-  // The paint reveal must never redraw graphite edges from the source raster.
-  replaceInkWithNearbyColor(colors, rgba)
   const toPng = async (pixels: Buffer) => {
     const png = await sharp(pixels, { raw: { width: size, height: size, channels: 4 } }).png().toBuffer()
     return 'data:image/png;base64,' + png.toString('base64')
   }
   const [inkLayer, color] = await Promise.all([toPng(rgba), coloredPixels >= 50 ? toPng(colors) : undefined])
-  return { strokes, ink: inkLayer, color, paintStrokes: color ? planPaintStrokes(colors, size) : undefined }
+  return { strokes, ink: inkLayer, color, ...(color ? await planPaintStrokes(colors, size) : undefined) }
 }

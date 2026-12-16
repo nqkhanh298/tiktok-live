@@ -6,7 +6,7 @@ import { drawingMoods, isDrawingMood, type DrawingMood } from '../lib/drawing-mo
 import { referenceFileError, referenceSizeLimit, referenceTypes } from '../lib/reference'
 import { sampleDescription } from '../lib/live-example'
 import { liveQueueKey, liveQueueLimit, queueActions, readLiveQueue } from '../lib/live-queue'
-import { drawingDurations, eraseDurationMs, liveDrawingKey, parseInk, parseStrokes, parseViewerName, readLiveDrawing, viewerNameLimit, type Stroke } from '../lib/strokes'
+import { drawingDurations, eraseDurationMs, liveDrawingKey, parseInk, parsePaintMasks, parseStrokes, parseViewerName, readLiveDrawing, viewerNameLimit, type LiveDrawing } from '../lib/strokes'
 
 export default function ControlRoom() {
   const [description, setDescription] = useState('')
@@ -132,15 +132,12 @@ export default function ControlRoom() {
     if (referenceInput.current) referenceInput.current.value = ''
   }
 
-  function sendDrawing(strokes: Stroke[], ink: string, color: string | undefined, paintStrokes: Stroke[] | undefined, sample: boolean) {
+  function sendDrawing(layers: Pick<LiveDrawing, 'strokes' | 'ink' | 'color' | 'paintStrokes' | 'paintMasks'>, sample: boolean) {
     localStorage.setItem(liveDrawingKey, JSON.stringify({
       id: crypto.randomUUID(),
       startedAt: Date.now(),
       seconds,
-      strokes,
-      ink,
-      color,
-      paintStrokes,
+      ...layers,
       viewerName: sample ? undefined : parseViewerName(viewerName),
     }))
     setHasDrawing(true)
@@ -186,7 +183,10 @@ export default function ControlRoom() {
         setError('Nét vẽ chưa hợp lệ. Hãy thử lại.')
         return
       }
-      sendDrawing(strokes, ink, parseInk(data.color), parseStrokes(data.paintStrokes, 96), sample)
+      sendDrawing({
+        strokes, ink, color: parseInk(data.color),
+        paintStrokes: parseStrokes(data.paintStrokes, 96), paintMasks: parsePaintMasks(data.paintMasks),
+      }, sample)
       if (!sample && typeof data.idea === 'string') setIdea(data.idea)
     } catch {
       setError('Không thể gửi nét vẽ. Kiểm tra kết nối và quyền lưu dữ liệu của trình duyệt.')
@@ -239,7 +239,7 @@ export default function ControlRoom() {
       const response = await fetch('/api/export', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(drawing),
+        body: JSON.stringify({ ...drawing, paintMasks: undefined }),
       })
       if (!response.ok) {
         const result = await response.json()
