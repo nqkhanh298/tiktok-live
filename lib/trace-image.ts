@@ -2,7 +2,7 @@ import sharp from 'sharp'
 import type { PaintMask, Stroke } from './strokes'
 import { planPaintStrokes } from './paint-paths'
 
-const size = 288
+const size = 384
 const scale = 512 / size
 const offsets = [-size, 1 - size, 1, size + 1, size, size - 1, -1, -size - 1]
 
@@ -246,7 +246,7 @@ export async function traceImage(bytes: Uint8Array): Promise<{ strokes: Stroke[]
   })
   // Wide dark areas are paint, even when their color is close to graphite.
   // Find their interiors, then recover the dark area around them before tracing.
-  const fillRadius = 5
+  const fillRadius = 5 * size / 288
   const darkDepth = measureInk(dark)
   const distanceToFill = measureInk(Uint8Array.from(darkDepth, depth => depth >= fillRadius ? 0 : 1))
   const ink = Uint8Array.from(dark, (value, index) => value && distanceToFill[index] >= fillRadius ? 1 : 0)
@@ -260,10 +260,16 @@ export async function traceImage(bytes: Uint8Array): Promise<{ strokes: Stroke[]
     rgba[point * 4 + 2] = 40
     rgba[point * 4 + 3] = Math.max(0, Math.min(255, Math.round((238 - pixels[point]) * 1.3)))
   }
-  // Remove graphite from paint before adding guide lines for color boundaries.
+  // Keep graphite separate from the color revealed by the marker.
   replaceInkWithNearbyColor(colors, rgba)
-  const contours = addColorContours(colors, ink)
-  const outline = Uint8Array.from(ink, (value, index) => value || contours[index])
+  // Use color edges only when the source lacks enough actual ink to trace.
+  const outline = ink.reduce((sum, value) => sum + value, 0) >= 100 ? ink : addColorContours(colors, ink)
+  if (outline !== ink) {
+    for (let point = 0; point < outline.length; point++) {
+      if (ink[point]) outline[point] = 1
+      else if (outline[point]) rgba.set([37, 45, 40, 110], point * 4)
+    }
+  }
   const inkCount = outline.reduce((sum, value) => sum + value, 0)
   if (inkCount < 100 || inkCount > ink.length * 0.55) throw new Error('Image has insufficient line contrast')
 
@@ -290,17 +296,13 @@ export async function traceImage(bytes: Uint8Array): Promise<{ strokes: Stroke[]
   }
   if (strokes.length < 2) throw new Error('Image has too few traceable lines')
 
-  for (let point = 0; point < contours.length; point++) {
-    if (!contours[point]) continue
-    rgba[point * 4] = 37
-    rgba[point * 4 + 1] = 45
-    rgba[point * 4 + 2] = 40
-    rgba[point * 4 + 3] = Math.max(rgba[point * 4 + 3], 155)
-  }
-  const toPng = async (pixels: Buffer) => {
-    const png = await sharp(pixels, { raw: { width: size, height: size, channels: 4 } }).png().toBuffer()
+  const toPng = async (pixels: Buffer, softenInk = false) => {
+    const layer = () => sharp(pixels, { raw: { width: size, height: size, channels: 4 } })
+    let png = await (softenInk ? layer().blur(0.45) : layer()).png().toBuffer()
+    // Keep detailed images within the existing data URL budget.
+    if (png.length > 330_000) png = await layer().resize(272, 272).png().toBuffer()
     return 'data:image/png;base64,' + png.toString('base64')
   }
-  const [inkLayer, color] = await Promise.all([toPng(rgba), coloredPixels >= 50 ? toPng(colors) : undefined])
+  const [inkLayer, color] = await Promise.all([toPng(rgba, true), coloredPixels >= 50 ? toPng(colors) : undefined])
   return { strokes, ink: inkLayer, color, ...(color ? await planPaintStrokes(colors, size) : undefined) }
 }

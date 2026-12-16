@@ -1,62 +1,60 @@
 import sharp from 'sharp'
-import type { ColorSweep, PaintMask, Stroke } from './strokes'
+import type { PaintMask, Stroke } from './strokes'
 
-type Point = [number, number]
-type Pass = { start: Point; end: Point }
-type Patch = Pass & { passes: Pass[]; width: number; bounds: ColorSweep; pixels: number }
-
-function paintPatches(mask: Uint8Array, size: number): Patch[] {
-  const patches: Patch[] = []
-  const tile = 30
+function planPigmentStrokes(mask: Uint8Array, size: number, color: string, angle: number): Stroke[] {
+  const bandWidth = size / 24
   const scale = 512 / size
+  const dx = Math.cos(angle)
+  const dy = Math.sin(angle)
+  const bands = new Map<number, number[]>()
+  for (let i = 0; i < mask.length; i++) {
+    if (!mask[i]) continue
+    const x = i % size + 0.5
+    const y = Math.floor(i / size) + 0.5
+    const band = Math.floor((y * dx - x * dy) / bandWidth)
+    const along = x * dx + y * dy
+    const points = bands.get(band)
+    if (points) points.push(along)
+    else bands.set(band, [along])
+  }
 
-  for (let top = 0; top < size; top += tile) {
-    for (let left = 0; left < size; left += tile) {
-      const points: Point[] = []
-      for (let y = top; y < Math.min(size, top + tile); y++) {
-        for (let x = left; x < Math.min(size, left + tile); x++) {
-          if (!mask[y * size + x]) continue
-          points.push([x + 0.5, y + 0.5])
-        }
-      }
-      if (!points.length) continue
+  const strokes: Stroke[] = []
+  for (const [band, points] of [...bands].sort(([a], [b]) => a - b)) {
+    points.sort((a, b) => a - b)
+    // Lift the marker across the two longest gaps, keeping the path count bounded.
+    const breaks = points.map((point, index) => ({ index, gap: point - points[index - 1] }))
+      .filter(({ gap }) => gap > bandWidth)
+      .sort((a, b) => b.gap - a.gap)
+      .slice(0, 2)
+      .map(({ index }) => index)
+      .sort((a, b) => a - b)
+    const runs = [...breaks, points.length].map((end, index) => {
+      const start = index === 0 ? 0 : breaks[index - 1]
+      return { first: points[start] - 1, last: points[end - 1] + 1, pixels: end - start }
+    })
+    const reverse = band % 2 !== 0
+    if (reverse) runs.reverse()
 
-      const angle = ((left / tile + top / tile) % 2 ? 1 : -1) * Math.PI / 7
-      const dx = Math.cos(angle)
-      const dy = Math.sin(angle)
-      const along = points.map(([x, y]) => x * dx + y * dy)
-      const across = points.map(([x, y]) => y * dx - x * dy)
-      const low = Math.min(...along)
-      const high = Math.max(...along)
-      const near = Math.min(...across)
-      const far = Math.max(...across)
-      const position = (along: number, across: number): Point => [
-        Math.max(0, Math.min(512, (along * dx - across * dy) * scale)),
-        Math.max(0, Math.min(512, (along * dy + across * dx) * scale)),
-      ]
-      const passCount = Math.max(1, Math.ceil((far - near) / 13))
-      const interval = (far - near) / passCount
-      const passes = Array.from({ length: passCount }, (_, index) => {
-        const center = near + (index + 0.5) * interval
-        const first = position(low - 2, center)
-        const last = position(high + 2, center)
-        return index % 2 === 0 ? { start: first, end: last } : { start: last, end: first }
-      })
-      patches.push({
-        start: passes[0].start,
-        end: passes[passes.length - 1].end,
-        passes,
-        width: Math.ceil((interval + 4) * scale),
-        pixels: points.length,
-        bounds: {
-          x: left * scale, y: top * scale,
-          width: Math.min(size - left, tile) * scale,
-          height: Math.min(size - top, tile) * scale,
-        },
+    const center = (band + 0.5) * bandWidth
+    const position = (along: number, across: number) => {
+      const x = (along * dx - across * dy) * scale
+      const y = (along * dy + across * dx) * scale
+      return [x, y].map(value => Math.round(Math.max(0, Math.min(512, value)))).join(' ')
+    }
+    for (const { first, last, pixels } of runs) {
+      const start = reverse ? last : first
+      const end = reverse ? first : last
+      const bend = Math.min(2, (last - first) / 20) * (reverse ? -1 : 1)
+      // A shallow arc and round caps keep the advancing edge close to the marker tip.
+      strokes.push({
+        d: `M ${position(start, center)} Q ${position((start + end) / 2, center + bend)} ${position(end, center)}`,
+        color,
+        width: Math.ceil(bandWidth * scale + 10),
+        paintPixels: pixels,
       })
     }
   }
-  return patches
+  return strokes
 }
 
 export async function planPaintStrokes(rgba: Uint8Array, size: number): Promise<{ paintStrokes: Stroke[]; paintMasks: PaintMask[] }> {
@@ -99,50 +97,13 @@ export async function planPaintStrokes(rgba: Uint8Array, size: number): Promise<
     nearest.count += group.count
   }
   ordered.sort((a, b) => b[1].count - a[1].count)
-  const paintStrokes: Stroke[] = []
   const paintMasks = await Promise.all(ordered.map(async ([color, { pixels }]) => {
     const mask = await sharp(pixels, { raw: { width: size, height: size, channels: 1 } })
       .png().toBuffer()
     return { color, mask: 'data:image/png;base64,' + mask.toString('base64') }
   }))
-  let end: Point | undefined
-  const distance = ([a, b]: Point, [c, d]: Point) => Math.hypot(a - c, b - d)
-  for (const [color, { pixels }] of ordered) {
-    const patches = paintPatches(pixels, size)
-    while (patches.length) {
-      let index = 0
-      let best = Infinity
-      if (end) {
-        for (const [i, candidate] of patches.entries()) {
-          const travel = Math.min(distance(end, candidate.start), distance(end, candidate.end))
-          if (travel < best) {
-            best = travel
-            index = i
-          }
-        }
-      }
-      const [patch] = patches.splice(index, 1)
-      const reverse = end && distance(end, patch.end) < distance(end, patch.start)
-      const passes = reverse ? patch.passes.slice().reverse().map(pass => ({ start: pass.end, end: pass.start })) : patch.passes
-      const pair = (point: Point) => point.map(Math.round).join(' ')
-      let d = `M ${pair(passes[0].start)}`
-      for (const [index, pass] of passes.entries()) {
-        if (index > 0) {
-          const previous = passes[index - 1]
-          const control: Point = [
-            (previous.end[0] + pass.start[0]) / 2 + 5 * Math.sign(previous.end[0] - previous.start[0]),
-            (previous.end[1] + pass.start[1]) / 2,
-          ]
-          d += ` Q ${pair(control)} ${pair(pass.start)}`
-        }
-        d += ` L ${pair(pass.end)}`
-      }
-      paintStrokes.push({
-        d, color, width: patch.width,
-        paintTile: patch.bounds, paintPixels: patch.pixels,
-      })
-      end = passes[passes.length - 1].end
-    }
-  }
+  const angles = [-0.32, 0.28, -0.48, 0.4, -0.21, 0.2]
+  const paintStrokes = ordered.flatMap(([color, { pixels }], index) =>
+    planPigmentStrokes(pixels, size, color, angles[index]))
   return { paintStrokes, paintMasks }
 }
